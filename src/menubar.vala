@@ -389,7 +389,9 @@ public class MenuBar : Gtk.MenuBar
     private bool update_clock ()
     {
         var current_time = new DateTime.now_local ();
-        clock_label.set_label(current_time.format (clock_format));
+        var label = current_time.format (clock_format);
+        if (label != clock_label.label)
+            clock_label.set_label (label);
         clock_label.set_tooltip_text (current_time.format ("%x"));
         return true;
     }
