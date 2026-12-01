@@ -529,7 +529,7 @@ public class Background : Gtk.Fixed
     {
         this.target_surface = target_surface;
 
-        timer = new AnimateTimer (AnimateTimer.ease_in_out, 700);
+        timer = new AnimateTimer (AnimateTimer.ease_in_out, AnimateTimer.INSTANT);
 
         load_background (null);
         set_logo (UGSettings.get_string (UGSettings.KEY_LOGO), UGSettings.get_string (UGSettings.KEY_OTHER_MONITORS_LOGO));

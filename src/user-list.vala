@@ -177,6 +177,8 @@ public class UserList : GreeterList
 
         fill_list ();
 
+        change_background_timeout_cb ();
+
         entry_selected.connect (entry_selected_cb);
 
         connect_to_lightdm ();
