@@ -392,6 +392,9 @@ public class PromptBox : FadableBox
     {
         active_indicator.active = active;
         small_active_indicator.active = active;
+
+        if (option_button != null)
+            option_button.sensitive = !active;
     }
 
     protected void foreach_prompt_widget (Gtk.Callback cb)
