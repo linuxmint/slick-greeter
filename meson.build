@@ -42,4 +42,8 @@ subdir('files')
 subdir('po')
 subdir('src')
 
+if get_option('tests')
+    subdir('tests')
+endif
+
 meson.add_install_script('meson/meson-postinstall.sh')
