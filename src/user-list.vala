@@ -678,11 +678,13 @@ public class UserList : GreeterList
         if (selected_entry.id.has_prefix ("*remote_directory"))
         {
             auth_interaction_seen = true;
+            prompt_seen = true;
             create_remote_fields_for_current_item.begin (remote_directory_server_list);
         }
         else if (selected_entry.id.has_prefix ("*remote_login"))
         {
             auth_interaction_seen = true;
+            prompt_seen = true;
             create_remote_fields_for_current_item.begin (remote_login_server_list);
         }
         else
@@ -1180,7 +1182,9 @@ public class UserList : GreeterList
         { "has-password",       "Has Password",      "*" },
         { "different-prompt",   "Different Prompt",  "*" },
         { "no-password",        "No Password",       "*" },
-        { "message-auth",       "Message Auth",      "*" },
+        { "message-auth",            "Message Auth",            "*" },
+        { "message-auth-retry",      "Message Auth Retry",      "*" },
+        { "message-auth-retry-scan", "Message Auth Retry Scan", "*" },
         { "change-password",    "Change Password",   "*" },
         { "auth-error",         "Auth Error",        "*" },
         { "two-factor",         "Two Factor",        "*" },
@@ -1652,6 +1656,19 @@ public class UserList : GreeterList
             break;
         case "message-auth":
             show_message_cb ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+            test_is_authenticated = true;
+            authentication_complete_cb ();
+            break;
+        case "message-auth-retry":
+            show_message_cb ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+            show_message_cb ("Failed to match fingerprint", LightDM.MessageType.ERROR);
+            show_message_cb ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+            test_is_authenticated = true;
+            authentication_complete_cb ();
+            break;
+        case "message-auth-retry-scan":
+            show_message_cb ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+            show_message_cb ("Place your finger on the reader again", LightDM.MessageType.ERROR);
             test_is_authenticated = true;
             authentication_complete_cb ();
             break;

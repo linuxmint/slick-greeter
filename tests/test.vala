@@ -4,6 +4,7 @@ public class Test
     private static MainWindow setup ()
     {
         GLib.Test.log_set_fatal_handler (ignore_warnings);
+        GLib.Log.set_always_fatal (GLib.LogLevelFlags.LEVEL_CRITICAL | GLib.LogLevelFlags.LEVEL_ERROR);
 
         TestMainWindow main_window = new TestMainWindow ();
         var list = new TestList (main_window.get_background (), main_window.menubar);
@@ -677,9 +678,19 @@ public class Test
         mw.hide ();
     }
 
+    private static void reset_test_hints ()
+    {
+        SlickGreeter.singleton.test_mode = true;
+        SlickGreeter.singleton.session_started = false;
+        SlickGreeter.singleton._hide_users_hint = false;
+        SlickGreeter.singleton._show_remote_login_hint = true;
+        SlickGreeter.singleton._has_guest_account_hint = true;
+        SlickGreeter.singleton._show_manual_login_hint = true;
+    }
+
     public static void message_authentication ()
     {
-        SlickGreeter.singleton.session_started = false;
+        reset_test_hints ();
 
         MainWindow mw = setup ();
         TestList list = mw.stack.top () as TestList;
@@ -689,6 +700,333 @@ public class Test
 
         GLib.assert (SlickGreeter.singleton.session_started);
 
+        mw.hide ();
+    }
+
+    public static void message_authentication_retry_no_match ()
+    {
+        reset_test_hints ();
+
+        MainWindow mw = setup ();
+        TestList list = mw.stack.top () as TestList;
+
+        list.set_active_entry ("message-auth-retry");
+        process_events ();
+
+        GLib.assert (SlickGreeter.singleton.session_started);
+
+        mw.hide ();
+    }
+
+    public static void message_authentication_retry_scan ()
+    {
+        reset_test_hints ();
+
+        MainWindow mw = setup ();
+        TestList list = mw.stack.top () as TestList;
+
+        list.set_active_entry ("message-auth-retry-scan");
+        process_events ();
+
+        GLib.assert (SlickGreeter.singleton.session_started);
+
+        mw.hide ();
+    }
+
+    public static void message_authentication_repeated_retries ()
+    {
+        reset_test_hints ();
+
+        MainWindow mw = setup ();
+        TestList list = mw.stack.top () as TestList;
+
+        list.manual_pam_mode = true;
+        list.set_active_entry ("no-response");
+        process_events ();
+
+        list.emit_message ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+        list.emit_message ("Place your finger on the reader again", LightDM.MessageType.ERROR);
+        list.emit_message ("Failed to match fingerprint", LightDM.MessageType.ERROR);
+        list.emit_message ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+        list.emit_message ("Swipe was too short, please try again", LightDM.MessageType.ERROR);
+        list.emit_message ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+        list.emit_auth_complete (true);
+        process_events ();
+
+        GLib.assert (SlickGreeter.singleton.session_started);
+
+        mw.hide ();
+    }
+
+    public static void message_authentication_final_failure_and_timeout ()
+    {
+        reset_test_hints ();
+
+        MainWindow mw = setup ();
+        TestList list = mw.stack.top () as TestList;
+
+        /* Timeout / final failure after INFO + ERROR restarts authentication */
+        list.manual_pam_mode = true;
+        list.set_active_entry ("no-response");
+        process_events ();
+        int starts_before = list.auth_start_count;
+
+        list.emit_message ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+        list.emit_message ("Verification timed out", LightDM.MessageType.ERROR);
+        list.emit_auth_complete (false);
+        process_events ();
+
+        GLib.assert (!SlickGreeter.singleton.session_started);
+        GLib.assert (list.selected_entry.has_errors);
+        GLib.assert (list.auth_start_count == starts_before + 1);
+
+        /* Failure with ERROR only (no INFO/PROMPT) stops at Retry button */
+        list.manual_pam_mode = false;
+        list.set_active_entry ("auth-error");
+        process_events ();
+        int starts_after_error = list.auth_start_count;
+
+        GLib.assert (!SlickGreeter.singleton.session_started);
+        GLib.assert (list.selected_entry.has_errors);
+        GLib.assert (list.auth_start_count == starts_after_error);
+
+        mw.hide ();
+    }
+
+    public static void message_authentication_password_fallback ()
+    {
+        reset_test_hints ();
+
+        MainWindow mw = setup ();
+        TestList list = mw.stack.top () as TestList;
+
+        list.manual_pam_mode = true;
+        list.set_active_entry ("no-response");
+        process_events ();
+
+        /* Fingerprint fails, falls back to password, wrong password restarts auth */
+        list.emit_message ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+        list.emit_message ("Failed to match fingerprint", LightDM.MessageType.ERROR);
+        list.emit_prompt ("Password: ", LightDM.PromptType.SECRET);
+        process_events ();
+
+        int starts_before = list.auth_start_count;
+        list.respond_prompts ({"wrong"});
+        list.emit_auth_complete (false);
+        process_events ();
+
+        GLib.assert (!SlickGreeter.singleton.session_started);
+        GLib.assert (list.auth_start_count == starts_before + 1);
+
+        /* Second attempt: fingerprint fails, password succeeds */
+        list.emit_message ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+        list.emit_message ("Failed to match fingerprint", LightDM.MessageType.ERROR);
+        list.emit_prompt ("Password: ", LightDM.PromptType.SECRET);
+        process_events ();
+
+        list.respond_prompts ({"password"});
+        list.emit_auth_complete (true);
+        process_events ();
+
+        GLib.assert (SlickGreeter.singleton.session_started);
+
+        mw.hide ();
+    }
+
+    public static void password_and_two_factor_authentication ()
+    {
+        /* Standard password: wrong then right */
+        reset_test_hints ();
+        MainWindow mw = setup ();
+        TestList list = mw.stack.top () as TestList;
+
+        list.set_active_entry ("has-password");
+        process_events ();
+        list.respond_prompts ({"wrong"});
+        process_events ();
+        GLib.assert (!SlickGreeter.singleton.session_started);
+
+        list.respond_prompts ({"password"});
+        process_events ();
+        GLib.assert (SlickGreeter.singleton.session_started);
+        mw.hide ();
+
+        /* Two-factor authentication */
+        reset_test_hints ();
+        mw = setup ();
+        list = mw.stack.top () as TestList;
+        list.set_active_entry ("two-factor");
+        process_events ();
+        list.respond_prompts ({"password"});
+        process_events ();
+        GLib.assert (!SlickGreeter.singleton.session_started);
+        list.respond_prompts ({"otp"});
+        process_events ();
+        GLib.assert (SlickGreeter.singleton.session_started);
+        mw.hide ();
+
+        /* Change-password flow emits ERROR before new password prompts */
+        reset_test_hints ();
+        mw = setup ();
+        list = mw.stack.top () as TestList;
+        list.set_active_entry ("change-password");
+        process_events ();
+        list.respond_prompts ({"password"});
+        process_events ();
+        list.respond_prompts ({"newpass"});
+        process_events ();
+        list.respond_prompts ({"newpass"});
+        process_events ();
+        GLib.assert (SlickGreeter.singleton.session_started);
+        mw.hide ();
+    }
+
+    public static void prompt_error_message_requires_acknowledgement ()
+    {
+        /* Case A: Password prompt followed by ERROR before PAM_SUCCESS must wait */
+        reset_test_hints ();
+        MainWindow mw = setup ();
+        TestList list = mw.stack.top () as TestList;
+
+        list.manual_pam_mode = true;
+        list.set_active_entry ("no-response");
+        process_events ();
+
+        list.emit_prompt ("Password: ", LightDM.PromptType.SECRET);
+        list.respond_prompts ({"password"});
+        list.emit_message ("Important PAM error after response", LightDM.MessageType.ERROR);
+        list.emit_auth_complete (true);
+        process_events ();
+
+        GLib.assert (!SlickGreeter.singleton.session_started);
+        list.click_login_button ();
+        process_events ();
+        GLib.assert (SlickGreeter.singleton.session_started);
+        mw.hide ();
+
+        /* Case B: Fingerprint fallback + post-password ERROR must also wait */
+        reset_test_hints ();
+        mw = setup ();
+        list = mw.stack.top () as TestList;
+
+        list.manual_pam_mode = true;
+        list.set_active_entry ("no-response");
+        process_events ();
+
+        list.emit_message ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+        list.emit_message ("Failed to match fingerprint", LightDM.MessageType.ERROR);
+        list.emit_prompt ("Password: ", LightDM.PromptType.SECRET);
+        list.respond_prompts ({"password"});
+        list.emit_message ("Important post-password error", LightDM.MessageType.ERROR);
+        list.emit_auth_complete (true);
+        process_events ();
+
+        GLib.assert (!SlickGreeter.singleton.session_started);
+        list.click_login_button ();
+        process_events ();
+        GLib.assert (SlickGreeter.singleton.session_started);
+        mw.hide ();
+
+        /* Case C: Promptless ERROR-only without INFO must still wait */
+        reset_test_hints ();
+        mw = setup ();
+        list = mw.stack.top () as TestList;
+
+        list.manual_pam_mode = true;
+        list.set_active_entry ("no-response");
+        process_events ();
+
+        list.emit_message ("Unexpected PAM error", LightDM.MessageType.ERROR);
+        list.emit_auth_complete (true);
+        process_events ();
+
+        GLib.assert (!SlickGreeter.singleton.session_started);
+        list.click_login_button ();
+        process_events ();
+        GLib.assert (SlickGreeter.singleton.session_started);
+        mw.hide ();
+    }
+
+    public static void guest_and_no_password_confirmation ()
+    {
+        /* Guest account requires confirmation, then logs in on click */
+        reset_test_hints ();
+        MainWindow mw = setup ();
+        TestList list = mw.stack.top () as TestList;
+
+        list.set_active_entry ("*guest");
+        process_events ();
+        GLib.assert (!SlickGreeter.singleton.session_started);
+
+        list.click_login_button ();
+        process_events ();
+        GLib.assert (SlickGreeter.singleton.session_started);
+        mw.hide ();
+
+        /* No-password account requires confirmation, then logs in on click */
+        reset_test_hints ();
+        mw = setup ();
+        list = mw.stack.top () as TestList;
+
+        list.set_active_entry ("no-password");
+        process_events ();
+        GLib.assert (!SlickGreeter.singleton.session_started);
+
+        list.click_login_button ();
+        process_events ();
+        GLib.assert (SlickGreeter.singleton.session_started);
+        mw.hide ();
+    }
+
+    public static void cancel_and_switch_entry_resets_auth_state ()
+    {
+        /* (a) Cancel during prompt auth resets prompt_seen before promptless B2 */
+        reset_test_hints ();
+        MainWindow mw = setup ();
+        TestList list = mw.stack.top () as TestList;
+
+        list.manual_pam_mode = true;
+        list.set_active_entry ("no-response");
+        process_events ();
+
+        list.emit_prompt ("Password: ", LightDM.PromptType.SECRET);
+        list.cancel_authentication ();
+        process_events ();
+
+        list.emit_message ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+        list.emit_message ("Place your finger on the reader again", LightDM.MessageType.ERROR);
+        list.emit_auth_complete (true);
+        process_events ();
+        GLib.assert (SlickGreeter.singleton.session_started);
+        mw.hide ();
+
+        /* (b) Switch from promptless ERROR to no-password resets auth_interaction_seen */
+        reset_test_hints ();
+        mw = setup ();
+        list = mw.stack.top () as TestList;
+
+        list.manual_pam_mode = true;
+        list.set_active_entry ("no-response");
+        process_events ();
+        list.emit_message ("Place your finger on the fingerprint reader", LightDM.MessageType.INFO);
+        list.emit_message ("Failed to match fingerprint", LightDM.MessageType.ERROR);
+
+        list.manual_pam_mode = false;
+        list.set_active_entry ("no-password");
+        process_events ();
+        GLib.assert (!SlickGreeter.singleton.session_started);
+        mw.hide ();
+
+        /* (c) Switch from prompt auth to B2 resets prompt_seen */
+        reset_test_hints ();
+        mw = setup ();
+        list = mw.stack.top () as TestList;
+
+        list.set_active_entry ("has-password");
+        process_events ();
+        list.set_active_entry ("message-auth-retry-scan");
+        process_events ();
+        GLib.assert (SlickGreeter.singleton.session_started);
         mw.hide ();
     }
 
@@ -805,9 +1143,9 @@ public class Test
 
     public static int main (string[] args)
     {
-        Gtk.test_init(ref args);
-
         setup_gsettings ();
+        Gtk.test_init(ref args);
+        GLib.Test.log_set_fatal_handler (ignore_warnings);
 
         SlickGreeter.singleton = new SlickGreeter();
         SlickGreeter.singleton.test_mode = true;
@@ -827,6 +1165,15 @@ public class Test
         GLib.Test.add_func ("/Greeter Communication", greeter_communcation);
         GLib.Test.add_func ("/No Prompt Authentication Requires Confirmation", no_prompt_authentication_requires_confirmation);
         GLib.Test.add_func ("/Message Authentication", message_authentication);
+        GLib.Test.add_func ("/Message Authentication Retry No Match", message_authentication_retry_no_match);
+        GLib.Test.add_func ("/Message Authentication Retry Scan", message_authentication_retry_scan);
+        GLib.Test.add_func ("/Message Authentication Repeated Retries", message_authentication_repeated_retries);
+        GLib.Test.add_func ("/Message Authentication Final Failure And Timeout", message_authentication_final_failure_and_timeout);
+        GLib.Test.add_func ("/Message Authentication Password Fallback", message_authentication_password_fallback);
+        GLib.Test.add_func ("/Password And Two Factor Authentication", password_and_two_factor_authentication);
+        GLib.Test.add_func ("/Prompt Error Message Requires Acknowledgement", prompt_error_message_requires_acknowledgement);
+        GLib.Test.add_func ("/Guest And No Password Confirmation", guest_and_no_password_confirmation);
+        GLib.Test.add_func ("/Cancel And Switch Entry Resets Auth State", cancel_and_switch_entry_resets_auth_state);
         GLib.Test.add_func ("/Unsupported server type", unsupported_server_type);
         GLib.Test.add_func ("/Remote Login Only", remote_login_only);
         GLib.Test.add_func ("/Manual Login Fallback", manual_login_fallback);
