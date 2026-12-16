@@ -1050,7 +1050,8 @@ public class UserList : GreeterList
             {
                 debug ("Adding live user account: %s (%s)", username, realname);
 
-                add_user (username, realname, null, true, false, null);
+                var live_user = LightDM.UserList.get_instance ().get_user_by_name (username);
+                add_user (username, realname, null, live_user != null && live_user.logged_in, false, null);
 
                 // lightdm might add itself to the user list when we do this.
                 remove_entry ("lightdm");
