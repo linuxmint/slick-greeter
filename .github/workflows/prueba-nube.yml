@@ -53,3 +53,35 @@ jobs:
           if [ "$code" -ne 124 ]; then
             exit "$code"
           fi
+      
+      - name: Instalar herramientas de prueba
+        run: |
+          sudo apt-get install -y xdotool
+
+      - name: Probar gesto con mouse virtual
+        run: |
+          set +e
+
+          xvfb-run -a sh -c '
+            ./build/src/slick-greeter --test-mode &
+            PID=$!
+
+            sleep 3
+
+            # Mover el mouse hasta arriba
+            xdotool mousemove 400 10
+            xdotool mousedown 1
+
+            # Arrastrar hacia abajo
+            xdotool mousemove --sync 400 180
+            sleep 1
+
+            xdotool mouseup 1
+            sleep 2
+
+            kill "$PID" 2>/dev/null
+            wait "$PID" 2>/dev/null
+          '
+
+          echo "Prueba de interacción finalizada"
+
