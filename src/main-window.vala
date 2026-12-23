@@ -35,14 +35,26 @@ public class MainWindow : Gtk.Window
     private ShutdownDialog? shutdown_dialog = null;
     private bool do_resize;
 
+    // State used to recognize a downward swipe from the top of the window.
+    private bool swipe_down_active = false;
+    private double swipe_start_x = 0;
+    private double swipe_start_y = 0;
+
     public ListStack stack;
 
     // Menubar is smaller, but with shadow, we reserve more space
     public const int MENUBAR_HEIGHT = 32;
 
+    // Swipe gesture thresholds, in pixels.
+    private const int SWIPE_START_ZONE = 48;
+    private const int SWIPE_MIN_DISTANCE = 100;
+    private const int SWIPE_MAX_HORIZONTAL_DISTANCE = 80;
+
     construct
     {
-        events |= Gdk.EventMask.POINTER_MOTION_MASK;
+        events |= Gdk.EventMask.POINTER_MOTION_MASK
+               | Gdk.EventMask.BUTTON_PRESS_MASK
+               | Gdk.EventMask.BUTTON_RELEASE_MASK;
 
         var accel_group = new Gtk.AccelGroup ();
         add_accel_group (accel_group);
@@ -215,6 +227,80 @@ public class MainWindow : Gtk.Window
             back_button.hide ();
 
         stack.pop ();
+    }
+
+    /*
+     * Convert event coordinates from the event's Gdk.Window to coordinates
+     * relative to this MainWindow. This matters because GTK child widgets can
+     * receive pointer events through their own Gdk.Windows.
+     */
+    private void get_event_position (Gdk.Window event_window,
+                                     double event_x,
+                                     double event_y,
+                                     out double x,
+                                     out double y)
+    {
+        int window_origin_x;
+        int window_origin_y;
+        int event_origin_x;
+        int event_origin_y;
+
+        get_window ().get_origin (out window_origin_x, out window_origin_y);
+        event_window.get_origin (out event_origin_x, out event_origin_y);
+
+        x = event_x + event_origin_x - window_origin_x;
+        y = event_y + event_origin_y - window_origin_y;
+    }
+
+    public override bool button_press_event (Gdk.EventButton event)
+    {
+        if (event.button == 1 &&
+            login_box.sensitive &&
+            shutdown_dialog == null &&
+            stack.num_children > 1)
+        {
+            double x;
+            double y;
+            get_event_position (event.window, event.x, event.y, out x, out y);
+
+            if (y >= 0 && y <= SWIPE_START_ZONE)
+            {
+                swipe_down_active = true;
+                swipe_start_x = x;
+                swipe_start_y = y;
+            }
+        }
+
+        // Do not consume the press: ordinary menu/button clicks must still work.
+        return base.button_press_event (event);
+    }
+
+    public override bool button_release_event (Gdk.EventButton event)
+    {
+        if (event.button == 1 && swipe_down_active)
+        {
+            double x;
+            double y;
+            get_event_position (event.window, event.x, event.y, out x, out y);
+
+            double delta_x = Math.fabs (x - swipe_start_x);
+            double delta_y = y - swipe_start_y;
+
+            swipe_down_active = false;
+
+            if (login_box.sensitive &&
+                shutdown_dialog == null &&
+                stack.num_children > 1 &&
+                delta_y >= SWIPE_MIN_DISTANCE &&
+                delta_x <= SWIPE_MAX_HORIZONTAL_DISTANCE)
+            {
+                // Use the greeter's existing back navigation and transition.
+                pop_list ();
+                return true;
+            }
+        }
+
+        return base.button_release_event (event);
     }
 
     public override void size_allocate (Gtk.Allocation allocation)
