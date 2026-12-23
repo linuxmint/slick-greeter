@@ -39,6 +39,12 @@ jobs:
       - name: Compilar
         run: meson compile -C build
 
+      - name: Instalar schemas de configuración
+        run: |
+          sudo mkdir -p /usr/share/glib-2.0/schemas
+          sudo cp data/*.gschema.xml /usr/share/glib-2.0/schemas/
+          sudo glib-compile-schemas /usr/share/glib-2.0/schemas
+
       - name: Comprobar inicio en pantalla virtual
         run: |
           timeout 10s xvfb-run -a \
