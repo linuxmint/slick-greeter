@@ -144,11 +144,10 @@ public class UGSettings
         return gsettings.set_strv (key, value);
     }
 
-    public static void apply_conf_settings ()
+    public static void apply_conf_settings (string path = "/etc/lightdm/slick-greeter.conf")
     {
+        var gsettings = new Settings (SCHEMA);
         try {
-            var path = "/etc/lightdm/slick-greeter.conf";
-            var gsettings = new Settings (SCHEMA);
             var keyfile = new KeyFile ();
 
             if (FileUtils.test (path, FileTest.EXISTS))
@@ -206,6 +205,8 @@ public class UGSettings
                         gsettings.set_string (key, value);
                         }
                     catch (Error e) {
+                        if (key == KEY_BACKGROUND_COLOR)
+                            gsettings.reset (key);
                         warning ("Failed to apply %s from configuration file: %s", key, e.message);
                     }
                 }
@@ -224,6 +225,8 @@ public class UGSettings
                         gsettings.set_boolean (key, value);
                     }
                     catch (Error e) {
+                        if (key == KEY_BACKGROUND_STRETCH)
+                            gsettings.reset (key);
                         warning ("Failed to apply %s from configuration file: %s", key, e.message);
                     }
                 }
@@ -288,6 +291,8 @@ public class UGSettings
             }
         }
         catch (Error e) {
+            gsettings.reset (KEY_BACKGROUND_COLOR);
+            gsettings.reset (KEY_BACKGROUND_STRETCH);
             warning ("Error in apply_conf_settings (): %s", e.message);
         }
     }

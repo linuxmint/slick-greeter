@@ -43,3 +43,16 @@ subdir('po')
 subdir('src')
 
 meson.add_install_script('meson/meson-postinstall.sh')
+
+wallpaper_settings_test = executable(
+    'test-wallpaper-settings',
+    'tests/test-wallpaper-settings.vala',
+    'src/settings.vala',
+    dependencies: [gtk_dep, m_dep],
+    c_args: c_args,
+    vala_args: vala_args,
+)
+test('wallpaper-settings', wallpaper_settings_test,
+    depends: test_schemas,
+    env: {'GSETTINGS_SCHEMA_DIR': meson.current_build_dir() / 'data'},
+)
