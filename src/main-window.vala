@@ -24,7 +24,7 @@ public class MainWindow : Gtk.Window
 
     private List<Monitor> monitors;
     private Monitor? primary_monitor;
-    private Monitor active_monitor;
+    private Monitor? active_monitor;
     private string only_on_monitor;
     private bool monitor_setting_ok;
     private Background background;
@@ -170,7 +170,6 @@ public class MainWindow : Gtk.Window
         do_resize = false;
 
         only_on_monitor = UGSettings.get_string(UGSettings.KEY_ONLY_ON_MONITOR);
-        monitor_setting_ok = only_on_monitor == "auto";
 
         if (SlickGreeter.singleton.test_mode)
         {
@@ -179,7 +178,8 @@ public class MainWindow : Gtk.Window
             monitors.append (new Monitor (0, 0, 800, 600));
             monitors.append (new Monitor (800, 120, 640, 480));
             background.set_monitors (monitors);
-            move_to_monitor (monitors.nth_data (0));
+            primary_monitor = monitors.nth_data (0);
+            move_to_monitor (primary_monitor);
             resize (background.width, background.height);
         }
         else
@@ -246,6 +246,14 @@ public class MainWindow : Gtk.Window
     /* Setup the size and position of the window */
     public void setup_window ()
     {
+        // A display reconfiguration can temporarily leave no usable output.
+        if (primary_monitor == null)
+        {
+            active_monitor = null;
+            background.set_active_monitor (null);
+            return;
+        }
+
         resize (background.width, background.height);
         move (0, 0);
         move_to_monitor (primary_monitor);
@@ -259,30 +267,44 @@ public class MainWindow : Gtk.Window
 
         monitors = new List<Monitor> ();
         primary_monitor = null;
+        Monitor? preferred_monitor = null;
 
-        for (var i = 0; i < display.get_n_monitors (); i++)
+        // Keep the last usable output at each mirrored position. Prepending
+        // in reverse order preserves the display's original monitor order.
+        var positions = new HashTable<Monitor, bool> (
+            (m) => (uint) m.x * 31 + (uint) m.y,
+            (a, b) => a.x == b.x && a.y == b.y);
+        for (var i = display.get_n_monitors () - 1; i >= 0; i--)
         {
-            Gdk.Monitor monitor = display.get_monitor(i);
+            Gdk.Monitor monitor = display.get_monitor (i);
             geometry = monitor.get_geometry ();
             debug ("Monitor %d is %dx%d pixels at %d,%d", i, geometry.width, geometry.height, geometry.x, geometry.y);
 
-            if (monitor_is_unique_position (display, i))
+            if (geometry.width <= 0 || geometry.height <= 0)
+                continue;
+
+            var greeter_monitor = new Monitor (geometry.x, geometry.y, geometry.width, geometry.height);
+            unowned Monitor mirrored;
+            if (positions.lookup_extended (greeter_monitor, out mirrored, null))
+                greeter_monitor = mirrored;
+            else
             {
-                var greeter_monitor = new Monitor (geometry.x, geometry.y, geometry.width, geometry.height);
-                var plug_name = monitor.get_model();
-                monitors.append (greeter_monitor);
-
-                if (plug_name == only_on_monitor)
-                    monitor_setting_ok = true;
-
-                if (plug_name == only_on_monitor || primary_monitor == null || primary == monitor)
-                    primary_monitor = greeter_monitor;
+                positions.insert (greeter_monitor, true);
+                monitors.prepend (greeter_monitor);
             }
+
+            var plug_name = monitor.get_model ();
+            if (plug_name == only_on_monitor && preferred_monitor == null)
+                preferred_monitor = greeter_monitor;
+            if (primary == monitor)
+                primary_monitor = greeter_monitor;
         }
 
-        debug ("MainWindow is %dx%d pixels", background.width, background.height);
+        monitor_setting_ok = preferred_monitor != null;
+        primary_monitor = preferred_monitor ?? primary_monitor ?? monitors.nth_data (0);
 
         background.set_monitors (monitors);
+        debug ("MainWindow is %dx%d pixels", background.width, background.height);
 
         if(do_resize)
         {
@@ -294,34 +316,12 @@ public class MainWindow : Gtk.Window
         }
     }
 
-    /* Check if a monitor has a unique position */
-    private bool monitor_is_unique_position (Gdk.Display display, int n)
-    {
-        Gdk.Rectangle g0;
-        Gdk.Monitor mon0;
-        mon0 = display.get_monitor(n);
-        g0 = mon0.get_geometry ();
-
-        for (var i = n + 1; i < display.get_n_monitors (); i++)
-        {
-            Gdk.Rectangle g1;
-            Gdk.Monitor mon1;
-            mon1 = display.get_monitor(i);
-            g1 = mon1.get_geometry();
-
-            if (g0.x == g1.x && g0.y == g1.y)
-                return false;
-        }
-
-        return true;
-    }
-
     public override bool motion_notify_event (Gdk.EventMotion event)
     {
         if (!monitor_setting_ok || only_on_monitor == "auto")
         {
-            var x = (int) (event.x + 0.5);
-            var y = (int) (event.y + 0.5);
+            var x = event.x;
+            var y = event.y;
 
             /* Get motion event relative to this widget */
             if (event.window != get_window ())
@@ -337,7 +337,7 @@ public class MainWindow : Gtk.Window
 
             foreach (var m in monitors)
             {
-                if (x >= m.x && x <= m.x + m.width && y >= m.y && y <= m.y + m.height)
+                if (x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height)
                 {
                     move_to_monitor (m);
                     break;
@@ -479,6 +479,9 @@ public class MainWindow : Gtk.Window
 
     public void show_shutdown_dialog (ShutdownDialogType type)
     {
+        if (active_monitor == null)
+            return;
+
         if (shutdown_dialog != null)
             shutdown_dialog.destroy ();
 

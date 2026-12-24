@@ -243,9 +243,7 @@ public class SlickGreeter
     public bool start_session (string? session, Background bg)
     {
         /* Explicitly set the right scale before closing window */
-        var display = Gdk.Display.get_default();
-        var monitor = display.get_primary_monitor();
-        var scale = monitor.get_scale_factor ();
+        var scale = main_window.get_scale_factor ();
         background_surface?.set_device_scale (scale, scale);
 
         /* Paint our background onto the root window before we close our own window */
