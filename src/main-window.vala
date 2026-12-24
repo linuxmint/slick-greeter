@@ -67,6 +67,7 @@ public class MainWindow : Gtk.Window
         SlickGreeter.add_style_class (this);
 
         background = new Background ();
+        notify["scale-factor"].connect (update_background_surface);
         add (background);
         SlickGreeter.add_style_class (background);
 
@@ -234,7 +235,14 @@ public class MainWindow : Gtk.Window
     public override void realize ()
     {
         base.realize ();
-        background.set_surface (get_window ().create_similar_surface (Cairo.Content.COLOR, 1, 1));
+        update_background_surface ();
+    }
+
+    private void update_background_surface ()
+    {
+        // The scale can change without a change in logical monitor geometry.
+        if (get_realized ())
+            background.set_surface (get_window ().create_similar_surface (Cairo.Content.COLOR, 1, 1));
     }
 
     public void before_session_start()

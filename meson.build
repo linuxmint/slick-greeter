@@ -38,6 +38,22 @@ configure_file(
 config_h_dir = include_directories('.')
 
 subdir('data')
+
+background_widget_test = executable(
+    'test-background-widget',
+    'tests/background-stubs.vala',
+    'tests/test-background-widget.vala',
+    'src/animate-timer.vala',
+    'src/background.vala',
+    'src/settings.vala',
+    dependencies: [gtk_dep, m_dep],
+    c_args: ['-w'],
+)
+test('background-widget', background_widget_test,
+    depends: test_schemas,
+    env: {'GSETTINGS_SCHEMA_DIR': meson.project_build_root() / 'data'},
+)
+
 subdir('files')
 subdir('po')
 subdir('src')

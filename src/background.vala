@@ -21,114 +21,81 @@
 class BackgroundLoader : Object
 {
     public string filename { get; private set; }
+    public string? etag { get; set; }
     public Cairo.Surface logo { get; set; }
 
-    public int[] widths;
-    public int[] heights;
+    private Array<Gtk.Requisition> sizes;
+    private Cancellable layout_cancellable;
     public Cairo.Pattern[] patterns;
     public Gdk.RGBA average_color;
 
     private Cairo.Surface target_surface;
     private Thread<void*> thread;
     private Gdk.Pixbuf[] images;
-    private bool finished;
-    private uint ready_id;
+    public bool finished { get; private set; }
+    public bool has_transparency { get; private set; }
 
     public signal void loaded ();
 
-    public BackgroundLoader (Cairo.Surface target_surface, string filename, int[] widths, int[] heights)
+    public BackgroundLoader (Cairo.Surface target_surface, string filename, Array<Gtk.Requisition> sizes,
+                             Cancellable layout_cancellable)
     {
         this.target_surface = target_surface;
         this.filename = filename;
-        this.widths = widths;
-        this.heights = heights;
-        patterns = new Cairo.Pattern[widths.length];
-        images = new Gdk.Pixbuf[widths.length];
+        this.sizes = sizes;
+        this.layout_cancellable = layout_cancellable;
+        patterns = new Cairo.Pattern[sizes.length];
+        images = new Gdk.Pixbuf[sizes.length];
     }
 
-    public bool load ()
+    public void load ()
     {
-        /* Already loaded */
-        if (finished)
-            return true;
+        if (finished || thread != null || sizes.length == 0)
+            return;
 
-        /* Currently loading */
-        if (thread != null)
-            return false;
-
-        /* No monitor data */
-        if (widths.length == 0)
-            return false;
-
-        var text = "Making background %s at %dx%d".printf (filename, widths[0], heights[0]);
-        for (var i = 1; i < widths.length; i++)
-            text += ",%dx%d".printf (widths[i], heights[i]);
-        debug (text);
+        var text = new StringBuilder ("Making background ");
+        text.append (filename);
+        for (var i = 0; i < sizes.length; i++)
+            text.append_printf ("%s%dx%d", i == 0 ? " at " : ",", sizes.index (i).width, sizes.index (i).height);
+        debug ("%s", text.str);
 
         var color = Gdk.RGBA ();
         if (color.parse (filename))
         {
             var pattern = new Cairo.Pattern.rgba (color.red, color.green, color.blue, color.alpha);
-            for (var i = 0; i < widths.length; i++)
+            for (var i = 0; i < sizes.length; i++)
                 patterns[i] = pattern;
 
             average_color = color;
+            has_transparency = color.alpha < 1.0;
             finished = true;
             debug ("Render of background %s complete", filename);
-            return true;
         }
         else
         {
             try
             {
-                this.ref ();
                 thread = new Thread<void*>.try ("background-loader", load_and_scale);
             }
             catch (Error e)
             {
-                this.unref ();
                 finished = true;
-                return true;
             }
         }
-
-        return false;
-    }
-
-    public Cairo.Pattern? get_pattern (int width, int height)
-    {
-        for (var i = 0; i < widths.length; i++)
-        {
-            if (widths[i] == width && heights[i] == height)
-                return patterns[i];
-        }
-        return null;
-    }
-
-    ~BackgroundLoader ()
-    {
-        if (ready_id > 0)
-            Source.remove (ready_id);
-        ready_id = 0;
     }
 
     private bool ready_cb ()
     {
-        ready_id = 0;
-
-        debug ("Render of background %s complete", filename);
-
         thread.join ();
         thread = null;
-        finished = true;
+        if (layout_cancellable.is_cancelled ())
+            return false;
 
-        for (var i = 0; i < widths.length; i++)
+        for (var i = 0; i < sizes.length; i++)
         {
             if (images[i] != null)
             {
                 patterns[i] = create_pattern (images[i]);
-                if (i == 0)
-                    pixbuf_average_value (images[i], out average_color);
                 images[i] = null;
             }
             else
@@ -138,9 +105,9 @@ class BackgroundLoader : Object
             }
         }
 
+        finished = true;
+        debug ("Render of background %s complete", filename);
         loaded ();
-
-        this.unref ();
         return false;
     }
 
@@ -148,16 +115,23 @@ class BackgroundLoader : Object
     {
         try
         {
-            var image = new Gdk.Pixbuf.from_file (filename);
-            for (var i = 0; i < widths.length; i++)
-                images[i] = scale (image, widths[i], heights[i]);
+            var input = File.new_for_path (filename).read (layout_cancellable);
+            var image = new Gdk.Pixbuf.from_stream (input, layout_cancellable);
+            layout_cancellable.set_error_if_cancelled ();
+            for (var i = 0; i < sizes.length && !layout_cancellable.is_cancelled (); i++)
+                images[i] = scale (image, sizes.index (i).width, sizes.index (i).height);
+            // Sample the finished pixels here, before the main thread uploads them.
+            if (images[0] != null && !layout_cancellable.is_cancelled ())
+                pixbuf_average_value (images[0], out average_color);
         }
         catch (Error e)
         {
-            debug ("Error loading background: %s", e.message);
+            if (!layout_cancellable.is_cancelled ())
+                debug ("Error loading background: %s", e.message);
         }
 
-        ready_id = Gdk.threads_add_idle (ready_cb);
+        // The idle source owns the callback until the main thread joins the worker.
+        Idle.add (ready_cb);
 
         return null;
     }
@@ -446,12 +420,9 @@ public class Background : Gtk.Fixed
     public string? current_background {
         get {
             if (_current_background == null)
-            {
-                _current_background = fallback_color;
-            }
-
+                _current_background = system_background;
             return _current_background;
-            }
+        }
         set {
             if (value == null || value == "")
             {
@@ -493,14 +464,19 @@ public class Background : Gtk.Fixed
     private Cairo.Surface target_surface;
 
     private List<Monitor> monitors = null;
+    private Array<Gtk.Requisition> sizes = new Array<Gtk.Requisition> ();
+    private int[] pattern_indices;
     private Monitor? active_monitor = null;
 
     private AnimateTimer timer;
+    private double fade_start;
 
     private BackgroundLoader current;
     private BackgroundLoader old;
+    private BackgroundLoader? pending;
 
     private HashTable<string, BackgroundLoader> loaders;
+    private Cancellable layout_cancellable = new Cancellable ();
 
     private Cairo.Surface? version_logo_surface = null;
     private int version_logo_width;
@@ -512,7 +488,8 @@ public class Background : Gtk.Fixed
     public Background ()
     {
         target_surface = null;
-        timer = null;
+        timer = new AnimateTimer (AnimateTimer.ease_in_out, AnimateTimer.INSTANT);
+        timer.animate.connect (animate_cb);
 
         resize_mode = Gtk.ResizeMode.QUEUE;
         loaders = new HashTable<string?, BackgroundLoader> (str_hash, str_equal);
@@ -528,12 +505,8 @@ public class Background : Gtk.Fixed
     public void set_surface (Cairo.Surface target_surface)
     {
         this.target_surface = target_surface;
-
-        timer = new AnimateTimer (AnimateTimer.ease_in_out, AnimateTimer.INSTANT);
-
-        load_background (null);
         set_logo (UGSettings.get_string (UGSettings.KEY_LOGO), UGSettings.get_string (UGSettings.KEY_OTHER_MONITORS_LOGO));
-        timer.animate.connect (animate_cb);
+        reset_backgrounds ();
     }
 
     public void set_logo (string version_logo, string other_monitors_logo)
@@ -569,18 +542,91 @@ public class Background : Gtk.Fixed
 
     public void set_monitors (List<Monitor> monitors)
     {
-        this.monitors = new List<Monitor> ();
+        _width = 0;
+        _height = 0;
+        var updated = new List<Monitor> ();
+        unowned List<Monitor> previous = this.monitors;
+        bool changed = false;
         foreach (var m in monitors)
         {
+            if (previous == null || !m.equals (previous.data))
+                changed = true;
+            if (previous != null)
+                previous = previous.next;
+
             if (_width < m.x + m.width)
                 _width = m.x + m.width;
 
             if (_height < m.y + m.height)
                 _height = m.y + m.height;
 
-            this.monitors.append (m);
+            updated.prepend (m);
+        }
+
+        changed = changed || previous != null;
+        updated.reverse ();
+        this.monitors = (owned) updated;
+
+        // The monitor geometry determines the image sizes, independently of
+        // the allocation GTK gives the login controls.
+        if (changed)
+        {
+            var previous_sizes = sizes;
+            update_sizes ();
+            if (!same_sizes (previous_sizes))
+            {
+                reset_backgrounds ();
+                return;
+            }
         }
         queue_draw ();
+    }
+
+    // Loaders store one pattern per size. Preserve them across position changes
+    // or monitor splits when the ordered render targets remain identical.
+    private bool same_sizes (Array<Gtk.Requisition> previous)
+    {
+        if (previous.length != sizes.length)
+            return false;
+        for (var i = 0; i < sizes.length; i++)
+        {
+            if (previous.index (i).width != sizes.index (i).width ||
+                previous.index (i).height != sizes.index (i).height)
+                return false;
+        }
+        return true;
+    }
+
+    private void update_sizes ()
+    {
+        // Each loader keeps its own reference to this layout's sizes, even
+        // if the monitors change while it is still decoding a wallpaper.
+        sizes = new Array<Gtk.Requisition> ();
+        pattern_indices = new int[monitors.length ()];
+        if (monitors == null)
+            return;
+
+        if (DrawFlags.SPAN in flags)
+        {
+            sizes.append_val (Gtk.Requisition () { width = _width, height = _height });
+            return;
+        }
+
+        var indices = new HashTable<Monitor, int> (
+            (m) => (uint) m.width * 31 + (uint) m.height,
+            (a, b) => a.width == b.width && a.height == b.height);
+        int i = 0;
+        foreach (var m in monitors)
+        {
+            int index;
+            if (!indices.lookup_extended (m, null, out index))
+            {
+                index = (int) sizes.length;
+                indices.insert (m, index);
+                sizes.append_val (Gtk.Requisition () { width = m.width, height = m.height });
+            }
+            pattern_indices[i++] = index;
+        }
     }
 
     public void set_active_monitor (Monitor? monitor)
@@ -605,25 +651,10 @@ public class Background : Gtk.Fixed
         });
     }
 
-    public override void size_allocate (Gtk.Allocation allocation)
+    public override void realize ()
     {
-        if (!get_realized ())
-        {
-            return;
-        }
-
-        var resized = allocation.height != get_allocated_height () || allocation.width != get_allocated_width ();
-
-        base.size_allocate (allocation);
-
-        /* Regenerate backgrounds */
-        if (resized)
-        {
-            debug ("Regenerating backgrounds");
-            loaders.remove_all ();
-            load_background (null);
-            reload ();
-        }
+        base.realize ();
+        reload (true);
     }
 
     public override bool draw (Cairo.Context c)
@@ -634,74 +665,62 @@ public class Background : Gtk.Fixed
 
     public void draw_full (Cairo.Context c, DrawFlags flags)
     {
-        c.save ();
+        if (current == null || monitors == null)
+            return;
 
-        /* Test whether we ran into an error loading this background */
-        if (current == null || (current.load () && current.patterns[0] == null))
-        {
-            /* We couldn't load it, so swap it out for the default background
-               and remember that choice */
-            var new_background = load_background (null);
-            if (current != null)
-                loaders.insert (current.filename, new_background);
-            if (old == current)
-                old = new_background;
-            current = new_background;
-            publish_average_color ();
-        }
-
-        /* Fade to this background when loaded */
-        if (current.load () && current != old && !timer.is_running)
-        {
-            alpha = 0.0;
-            timer.reset ();
-        }
-
-        c.set_source_rgba (0.0, 0.0, 0.0, 0.0);
-        var old_painted = false;
-
-        /* Draw old background */
-        if (old != null && old.load () && (alpha < 1.0 || !current.load ()))
-        {
-            draw_background (c, old, 1.0);
-            old_painted = true;
-        }
-
-        /* Draw new background */
-        if (current.load () && alpha > 0.0)
-            draw_background (c, current, old_painted ? alpha : 1.0);
-
-        c.restore ();
+        draw_background (c);
 
         if (DrawFlags.GRID in flags)
             overlay_grid (c);
     }
 
-    private void draw_background (Cairo.Context c, BackgroundLoader background, double alpha)
+    private void draw_background (Cairo.Context c)
     {
+        int i = 0;
         foreach (var monitor in monitors)
         {
-            Cairo.Pattern? pattern;
-            var matrix = Cairo.Matrix.identity ();
-            if (DrawFlags.SPAN in flags)
-            {
-                pattern = background.get_pattern (_width, _height);
-            }
-            else
-            {
-                pattern = background.get_pattern (monitor.width, monitor.height);
-                matrix.translate (-monitor.x, -monitor.y);
-            }
-
+            int index = pattern_indices[i++];
+            var pattern = current.patterns[index];
             if (pattern == null)
                 continue;
 
-            c.save ();
+            var matrix = Cairo.Matrix.identity ();
+            if (!(DrawFlags.SPAN in flags))
+                matrix.translate (-monitor.x, -monitor.y);
             pattern.set_matrix (matrix);
-            c.set_source (pattern);
+
+            c.save ();
             c.rectangle (monitor.x, monitor.y, monitor.width, monitor.height);
             c.clip ();
-            c.paint_with_alpha (alpha);
+            var previous = alpha < 1.0 ? old.patterns[index] : null;
+            if (previous != null)
+            {
+                previous.set_matrix (matrix);
+                if (current.has_transparency)
+                {
+                    // Blend both color and opacity so the old wallpaper fades out completely.
+                    c.push_group ();
+                    c.set_source (previous);
+                    c.paint ();
+                    c.set_operator (Cairo.Operator.SOURCE);
+                    c.set_source (pattern);
+                    c.paint_with_alpha (alpha);
+                    c.pop_group_to_source ();
+                    c.paint ();
+                }
+                else
+                {
+                    c.set_source (previous);
+                    c.paint ();
+                    c.set_source (pattern);
+                    c.paint_with_alpha (alpha);
+                }
+            }
+            else
+            {
+                c.set_source (pattern);
+                c.paint ();
+            }
             c.restore ();
 
             if (monitor != active_monitor && other_monitors_logo_surface != null)
@@ -719,7 +738,7 @@ public class Background : Gtk.Fixed
                 c.set_source (pattern);
                 c.rectangle (x, y, width, height);
                 c.clip ();
-                c.paint_with_alpha (alpha);
+                c.paint ();
                 c.restore ();
             }
         }
@@ -727,7 +746,7 @@ public class Background : Gtk.Fixed
 
     private void animate_cb (double progress)
     {
-        alpha = progress;
+        alpha = fade_start + (1.0 - fade_start) * progress;
         queue_draw ();
 
         /* Stop when we get there */
@@ -735,98 +754,121 @@ public class Background : Gtk.Fixed
             old = current;
     }
 
-    private void reload ()
+    private void reset_backgrounds ()
     {
-        if (get_realized ())
+        // Superseded layouts no longer need scaled images or Cairo uploads.
+        layout_cancellable.cancel ();
+        layout_cancellable = new Cancellable ();
+        pending = null;
+        loaders.remove_all ();
+        if (target_surface == null)
+            return;
+
+        // Paint the configured color while the image for this layout loads.
+        timer.stop ();
+        alpha = 1.0;
+        current = load_background (null);
+        old = current;
+        reload (true);
+    }
+
+    private void reload (bool force_redraw = false)
+    {
+        if (!get_realized () || target_surface == null)
+            return;
+
+        var requested = load_background (current_background);
+        pending = requested;
+        if (requested.finished)
+            background_loaded (requested, force_redraw);
+        else if (force_redraw)
         {
-            var new_background = load_background (current_background);
-
-            if (current != new_background)
-            {
-                old = current;
-                current = new_background;
-                alpha = 1.0; /* if the timer isn't going, we should always be at 1.0 */
-                timer.stop ();
-            }
-
             queue_draw ();
             publish_average_color ();
         }
     }
 
+    private void background_loaded (BackgroundLoader loader, bool force_redraw = false)
+    {
+        // A file can be incomplete while it is being written. Retry it on
+        // the next selection, even if the user left before decoding finished.
+        bool failed = loader.patterns[0] == null;
+        if (failed && loaders.lookup (loader.filename) == loader)
+            loaders.remove (loader.filename);
+
+        // Another user or display layout may have been selected during decoding.
+        if (loader != pending)
+            return;
+        pending = null;
+
+        var next = failed ? load_background (null) : loader;
+
+        if (current != next)
+        {
+            timer.stop ();
+            // Reverse a fade from the same blend. For a third image, start
+            // with the more visible wallpaper, never one that hasn't drawn.
+            bool reversing = next == old;
+            fade_start = reversing ? 1.0 - alpha : 0.0;
+            if (reversing || alpha >= 0.5)
+                old = current;
+            current = next;
+            alpha = fade_start;
+            if (alpha < 1.0)
+                timer.reset ((int) Math.round ((1.0 - alpha) * timer.speed));
+            else
+                old = current;
+        }
+        else if (!force_redraw)
+            return;
+
+        queue_draw ();
+        publish_average_color ();
+    }
+
+    private FileInfo? background_file_info (string path)
+    {
+        try
+        {
+            var file = File.new_for_path (path);
+            var info = file.query_info (FileAttribute.ACCESS_CAN_READ + "," + FileAttribute.ETAG_VALUE,
+                                        FileQueryInfoFlags.NONE);
+            if (info.get_attribute_boolean (FileAttribute.ACCESS_CAN_READ))
+                return info;
+        }
+        catch (Error e)
+        {
+            debug ("Cannot query background %s: %s", path, e.message);
+        }
+        return null;
+    }
+
     private BackgroundLoader load_background (string? filename)
     {
+        FileInfo? info = null;
+        var color = Gdk.RGBA ();
         if (filename == null)
-        {
             filename = fallback_color;
-        } else
+        else if (!color.parse (filename))
         {
-    	    try
-    	    {
-              var file = File.new_for_path(filename);
-              var fileInfo = file.query_info(FileAttribute.ACCESS_CAN_READ, FileQueryInfoFlags.NONE, null);
-              if (!fileInfo.get_attribute_boolean(FileAttribute.ACCESS_CAN_READ))
-              {
-                  debug ("Can't read background file %s, falling back to %s", filename, system_background);
-                  filename = system_background;
-              }
-    	    }
-          catch
-          {
-              filename = system_background;
-          }
+            info = background_file_info (filename);
+            if (info == null)
+                return load_background (filename == system_background ? null : system_background);
         }
 
+        // A wallpaper provider may replace the image without changing its path.
         var b = loaders.lookup (filename);
-        if (b == null)
+        if (b == null || b.etag != info?.get_etag ())
         {
-            /* Load required sizes to draw background */
-            var widths = new int[monitors.length ()];
-            var heights = new int[monitors.length ()];
-            var n_sizes = 0;
-            if (DrawFlags.SPAN in flags)
-            {
-                widths[n_sizes] = _width;
-                heights[n_sizes] = _height;
-                n_sizes++;
-            }
-            else
-            {
-                foreach (var monitor in monitors)
-                {
-                    if (monitor_is_unique_size (monitor))
-                    {
-                        widths[n_sizes] = monitor.width;
-                        heights[n_sizes] = monitor.height;
-                        n_sizes++;
-                    }
-                }
-            }
-            widths.resize (n_sizes);
-            heights.resize (n_sizes);
-
-            b = new BackgroundLoader (target_surface, filename, widths, heights);
+            b = new BackgroundLoader (target_surface, filename, sizes, layout_cancellable);
+            b.etag = info?.get_etag ();
+            b.loaded.connect ((loader) => background_loaded (loader));
             b.logo = version_logo_surface;
-            b.loaded.connect (() => { reload (); });
             b.load ();
             loaders.insert (filename, b);
         }
 
         return b;
-    }
-
-    /* Check if a monitor has a unique size */
-    private bool monitor_is_unique_size (Monitor monitor)
-    {
-        foreach (var m in monitors)
-        {
-            if (m == monitor)
-                break;
-            else if (m.width == monitor.width && m.height == monitor.height)
-                return false;
-        }
-
-        return true;
     }
 
     private void overlay_grid (Cairo.Context c)
