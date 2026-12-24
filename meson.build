@@ -42,4 +42,20 @@ subdir('files')
 subdir('po')
 subdir('src')
 
+background_fit_test = executable(
+    'test-background-fit',
+    'tests/test-background-fit.vala',
+    'tests/background-stubs.vala',
+    'src/animate-timer.vala',
+    'src/background.vala',
+    'src/settings.vala',
+    dependencies: [gtk_dep, m_dep],
+    c_args: c_args,
+    vala_args: vala_args,
+)
+test('background-fit', background_fit_test,
+    depends: test_schemas,
+    env: {'GSETTINGS_SCHEMA_DIR': meson.current_build_dir() / 'data'},
+)
+
 meson.add_install_script('meson/meson-postinstall.sh')

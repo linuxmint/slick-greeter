@@ -34,7 +34,15 @@ Available configuration options are listed below.
 Background file to use, either an image path or a color (e.g. #772953)
 .TP
 .B background-color=
-Background color (e.g. #772953), set before wallpaper is seen
+Color to show before the image loads and around fitted images (e.g. #772953)
+.TP
+.B background-fit=
+Set to true to center the entire image and preserve its aspect ratio.
+The default (false) fills the screen and crops the edges as needed.
+This applies to both the configured image and user wallpapers.
+The greeter fits each monitor separately unless
+.B stretch-background-across-monitors
+is enabled, in which case it uses the combined desktop.
 .TP
 .B draw-user-backgrounds=
 Whether to draw user backgrounds (true or false)

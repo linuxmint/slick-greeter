@@ -18,6 +18,47 @@
  *          Michael Terry <michael.terry@canonical.com>
  */
 
+class BackgroundFit
+{
+    private Gdk.Pixbuf image;
+    private uint32 rgba;
+
+    public BackgroundFit (owned Gdk.Pixbuf source, Gdk.RGBA color)
+    {
+        image = source.apply_embedded_orientation () ?? source;
+        rgba = ((uint32) Math.round (color.red * 255) << 24) |
+               ((uint32) Math.round (color.green * 255) << 16) |
+               ((uint32) Math.round (color.blue * 255) << 8) |
+               (uint32) Math.round (color.alpha * 255);
+    }
+
+    public Gdk.Pixbuf render (int logical_width, int logical_height, int device_scale = 1)
+    {
+        int width = logical_width * device_scale;
+        int height = logical_height * device_scale;
+        double scale = double.min ((double) width / image.width, (double) height / image.height);
+        int fitted_width = int.max (1, (int) Math.round (image.width * scale));
+        int fitted_height = int.max (1, (int) Math.round (image.height * scale));
+        // The loader only reads the result. An RGB image covering the target needs no compositing.
+        if (!image.has_alpha && width == fitted_width && height == fitted_height)
+        {
+            if (width == image.width && height == image.height)
+                return image;
+            return image.scale_simple (width, height, Gdk.InterpType.BILINEAR);
+        }
+
+        int x = (width - fitted_width) / 2;
+        int y = (height - fitted_height) / 2;
+
+        var padded = new Gdk.Pixbuf (Gdk.Colorspace.RGB, (rgba & 0xff) != 0xff, 8, width, height);
+        padded.fill (rgba);
+        image.composite (padded, x, y, fitted_width, fitted_height, x, y,
+                         (double) fitted_width / image.width, (double) fitted_height / image.height,
+                         Gdk.InterpType.BILINEAR, 255);
+        return padded;
+    }
+}
+
 class BackgroundLoader : Object
 {
     public string filename { get; private set; }
@@ -29,6 +70,9 @@ class BackgroundLoader : Object
     public Gdk.RGBA average_color;
 
     private Cairo.Surface target_surface;
+    private Gdk.RGBA? fit_color;
+    private int image_scale = 1;
+    private BackgroundFit? fit;
     private Thread<void*> thread;
     private Gdk.Pixbuf[] images;
     private bool finished;
@@ -79,6 +123,16 @@ class BackgroundLoader : Object
         }
         else
         {
+            if (UGSettings.safe_get_boolean (UGSettings.KEY_BACKGROUND_FIT, false))
+            {
+                if (!color.parse (UGSettings.get_string (UGSettings.KEY_BACKGROUND_COLOR)))
+                    color.parse ("black");
+                fit_color = color;
+                double sx, sy;
+                target_surface.get_device_scale (out sx, out sy);
+                image_scale = int.max (1, (int) sx);
+            }
+
             try
             {
                 this.ref ();
@@ -156,14 +210,26 @@ class BackgroundLoader : Object
         {
             debug ("Error loading background: %s", e.message);
         }
+        finally
+        {
+            // Release the oriented source once all monitor sizes have been rendered.
+            fit = null;
+        }
 
         ready_id = Gdk.threads_add_idle (ready_cb);
 
         return null;
     }
 
-    private Gdk.Pixbuf? scale (Gdk.Pixbuf? image, int width, int height)
+    private Gdk.Pixbuf? scale (Gdk.Pixbuf image, int width, int height)
     {
+        if (fit_color != null)
+        {
+            if (fit == null)
+                fit = new BackgroundFit (image, fit_color);
+            return fit.render (width, height, image_scale);
+        }
+
         var target_aspect = (double) width / height;
         var aspect = (double) image.width / image.height;
         double scale, offset_x = 0, offset_y = 0;
@@ -188,22 +254,26 @@ class BackgroundLoader : Object
 
     private Cairo.Pattern? create_pattern (Gdk.Pixbuf image)
     {
-        var grid_x_offset = get_grid_offset (image.width);
-        var grid_y_offset = get_grid_offset (image.height);
+        int width = image.width / image_scale;
+        int height = image.height / image_scale;
 
         /* Create background */
-        var surface = new Cairo.Surface.similar (target_surface, Cairo.Content.COLOR, image.width, image.height);
+        // Flatten translucent margins here so the window color is not applied twice.
+        var surface = new Cairo.Surface.similar (target_surface, Cairo.Content.COLOR, width, height);
         var bc = new Cairo.Context (surface);
+        // The fitted pixbuf is in device pixels. Keep logo placement in GTK units.
+        bc.save ();
+        bc.scale (1.0 / image_scale, 1.0 / image_scale);
         Gdk.cairo_set_source_pixbuf (bc, image, 0, 0);
-
         bc.paint ();
+        bc.restore ();
 
         /* Draw logo */
         if (logo != null)
         {
             bc.save ();
-            var y = (int) (image.height / grid_size - 2) * grid_size + grid_y_offset;
-            bc.translate (grid_x_offset, y);
+            var y = (int) (height / grid_size - 2) * grid_size + get_grid_offset (height);
+            bc.translate (get_grid_offset (width), y);
             bc.set_source_surface (logo, 0, 0);
             bc.paint_with_alpha (1.0);
             bc.restore ();
@@ -245,6 +315,15 @@ class BackgroundLoader : Object
 	    sample.green = pixels[offset++] / dd;
 	    sample.blue = pixels[offset++] / dd;
 	    sample.alpha = 1.0f;
+
+	    // Transparent margins must not tint the representative desktop color.
+	    if (fit_color != null && channels == 4)
+	    {
+	        double opacity = pixels[offset] / dd;
+	        sample.red *= opacity;
+	        sample.green *= opacity;
+	        sample.blue *= opacity;
+	    }
 
 	    return sample;
     }

@@ -22,6 +22,7 @@ public class UGSettings
 {
     public const string KEY_BACKGROUND = "background";
     public const string KEY_BACKGROUND_COLOR = "background-color";
+    public const string KEY_BACKGROUND_FIT = "background-fit";
     public const string KEY_BACKGROUND_STRETCH = "stretch-background-across-monitors";
     public const string KEY_DRAW_USER_BACKGROUNDS = "draw-user-backgrounds";
     public const string KEY_DRAW_GRID = "draw-grid";
@@ -144,11 +145,10 @@ public class UGSettings
         return gsettings.set_strv (key, value);
     }
 
-    public static void apply_conf_settings ()
+    public static void apply_conf_settings (string path = "/etc/lightdm/slick-greeter.conf")
     {
+        var gsettings = new Settings (SCHEMA);
         try {
-            var path = "/etc/lightdm/slick-greeter.conf";
-            var gsettings = new Settings (SCHEMA);
             var keyfile = new KeyFile ();
 
             if (FileUtils.test (path, FileTest.EXISTS))
@@ -175,6 +175,8 @@ public class UGSettings
             string_keys.append (KEY_CONTENT_ALIGN);
 
             var bool_keys = new List<string> ();
+            if (gsettings.settings_schema.has_key (KEY_BACKGROUND_FIT))
+                bool_keys.append (KEY_BACKGROUND_FIT);
             bool_keys.append (KEY_DRAW_USER_BACKGROUNDS);
             bool_keys.append (KEY_BACKGROUND_STRETCH);
             bool_keys.append (KEY_DRAW_GRID);
@@ -225,6 +227,8 @@ public class UGSettings
                     }
                     catch (Error e) {
                         warning ("Failed to apply %s from configuration file: %s", key, e.message);
+                        if (key == KEY_BACKGROUND_FIT)
+                            gsettings.reset (key);
                     }
                 }
                 else {
@@ -289,6 +293,8 @@ public class UGSettings
         }
         catch (Error e) {
             warning ("Error in apply_conf_settings (): %s", e.message);
+            if (gsettings.settings_schema.has_key (KEY_BACKGROUND_FIT))
+                gsettings.reset (KEY_BACKGROUND_FIT);
         }
     }
     private const string SCHEMA = "x.dm.slick-greeter";
