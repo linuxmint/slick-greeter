@@ -108,7 +108,9 @@ List of groups that users must be part of to be shown (empty list shows all user
 .B enable-hidpi=
 Whether to enable HiDPI support (on/off/auto)
 .TP
-.B only_on_monitor=
-Sets the monitor on which to show the login window, -1 means "follow the mouse"
+.B only-on-monitor=
+Show the login window on the monitor with the specified model name.
+The window follows the pointer when set to auto (the default) or when
+that monitor is unavailable.
 .SH SEE ALSO
 .B lightdm
