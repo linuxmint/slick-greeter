@@ -11,6 +11,14 @@ A slick-looking LightDM greeter
 
 A configuration tool is available at https://github.com/linuxmint/lightdm-settings
 
+By default, Slick Greeter fills the screen and crops the edges of images
+that have a different aspect ratio. Set `background-fit=true` under
+`[Greeter]` to center the entire image. This applies to both the configured
+background and user wallpapers. The greeter fills the margins with
+`background-color` and fits the image to each monitor independently.
+With `stretch-background-across-monitors=true`, it fits the image once
+across the combined desktop.
+
 # Features
 
 - Slick-Greeter is cross-distribution and should work pretty much anywhere.
@@ -34,7 +42,8 @@ Configuration file format for /etc/lightdm/slick-greeter.conf
     #
     # activate-numlock=Whether to activate numlock. This features requires the installation of numlockx. (true or false)
     # background=Background file to use, either an image path or a color (e.g. #772953)
-    # background-color=Background color (e.g. #772953), set before wallpaper is seen
+    # background-color=Color to show before the image loads and around fitted images (e.g. #772953)
+    # background-fit=Fit the entire image while preserving its aspect ratio (true or false, defaults to false)
     # draw-user-backgrounds=Whether to draw user backgrounds (true or false)
     # draw-grid=Whether to draw an overlay grid (true or false)
     # show-hostname=Whether to show the hostname in the menubar (true or false)

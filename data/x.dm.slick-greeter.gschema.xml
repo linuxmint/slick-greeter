@@ -7,7 +7,12 @@
     </key>
     <key name="background-color" type="s">
       <default>'#000000'</default>
-      <summary>Background color (e.g. #772953), set before wallpaper is seen</summary>
+      <summary>Color to show before the image loads and around fitted images</summary>
+    </key>
+    <key name="background-fit" type="b">
+      <default>false</default>
+      <summary>Fit the entire background image while preserving its aspect ratio</summary>
+      <description>Center the configured image or user wallpaper and fill the margins with background-color. When disabled, crop the image to fill the screen.</description>
     </key>
     <key name="stretch-background-across-monitors" type="b">
       <default>false</default>

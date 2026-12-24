@@ -33,8 +33,10 @@ install_data(
     install_dir: pkgdatadir,
 )
 
+schema_file = 'x.dm.slick-greeter.gschema.xml'
+test_schemas = import('gnome').compile_schemas(depend_files: schema_file)
 install_data(
-    'x.dm.slick-greeter.gschema.xml',
+    schema_file,
     install_dir: datadir / 'glib-2.0' / 'schemas',
 )
 
