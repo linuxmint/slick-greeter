@@ -1,4 +1,4 @@
-slick_greeter_sources = files(
+slick_greeter_common_sources = files(
     'config.vapi',
     'fixes.vapi',
     'xsync.vapi',
@@ -19,17 +19,20 @@ slick_greeter_sources = files(
     'list-stack.vala',
     'main-window.vala',
     'menu.vala',
-    'menubar.vala',
     'prompt-box.vala',
     'session-list.vala',
     'remote-login-service.vala',
     'settings.vala',
     'shutdown-dialog.vala',
     'toggle-box.vala',
-    'slick-greeter.vala',
     'user-avatar.vala',
     'user-list.vala',
     'user-prompt-box.vala',
+)
+
+slick_greeter_sources = slick_greeter_common_sources + files(
+    'menubar.vala',
+    'slick-greeter.vala',
 )
 
 logo_generator_sources = files(

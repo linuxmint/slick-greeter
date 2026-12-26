@@ -788,6 +788,7 @@ public abstract class GreeterList : FadableBox
 
     protected bool will_clear = false;
     protected bool auth_interaction_seen = false;
+    protected bool prompt_seen = false;
     protected bool unacknowledged_messages = false;
 
     protected void connect_to_lightdm ()
@@ -819,6 +820,7 @@ public abstract class GreeterList : FadableBox
         }
 
         auth_interaction_seen = true;
+        prompt_seen = true;
         if (text == "Password: ")
             text = _("Password:");
         if (text == "login:")
@@ -852,8 +854,11 @@ public abstract class GreeterList : FadableBox
 
         if (is_authenticated)
         {
-            /* Login immediately if PAM interacted with the user and no blocking messages remain */
-            if (auth_interaction_seen && !unacknowledged_messages)
+            /* Login immediately if PAM interacted with the user and either no
+             * prompt was shown (e.g. non-interactive biometric auth that may
+             * report retry errors before succeeding) or no blocking messages
+             * remain unacknowledged. */
+            if (auth_interaction_seen && (!prompt_seen || !unacknowledged_messages))
             {
                 login_complete ();
                 if (SlickGreeter.singleton.test_mode)
@@ -900,6 +905,7 @@ public abstract class GreeterList : FadableBox
     protected virtual void start_authentication ()
     {
         auth_interaction_seen = false;
+        prompt_seen = false;
         unacknowledged_messages = false;
 
         /* Reset manual username */
